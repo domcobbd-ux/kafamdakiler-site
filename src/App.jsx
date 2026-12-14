@@ -5,7 +5,7 @@ import { supabase } from "./supabase";
 import mammoth from "mammoth";
 import * as XLSX from "xlsx";
 import DOMPurify from "dompurify";
-import jsmediatags from "jsmediatags";
+import { parseBlob } from "music-metadata";
 
 const BUCKET = "kafamdakiler-dosyalar";
 
@@ -801,31 +801,30 @@ function AudioThumbnail({ file }) {
     let objectUrl = "";
 
     async function loadCover() {
-      const { data, error } = await supabase.storage
-        .from(BUCKET)
-        .download(file.path);
+      try {
+        const { data, error } = await supabase.storage
+          .from(BUCKET)
+          .download(file.path);
 
-      if (!active || error || !data) return;
+        if (!active || error || !data) return;
 
-      jsmediatags.read(data, {
-        onSuccess: (result) => {
-          if (!active) return;
+        const metadata = await parseBlob(data);
 
-          const picture = result.tags.picture;
-          if (!picture) return;
+        if (!active) return;
 
-          const imageBlob = new Blob(
-            [new Uint8Array(picture.data)],
-            { type: picture.format || "image/jpeg" }
-          );
+        const picture = metadata.common?.picture?.[0];
 
-          objectUrl = URL.createObjectURL(imageBlob);
-          setCover(objectUrl);
-        },
-        onError: (error) => {
-          console.warn("Ses kapağı okunamadı:", error);
-        },
-      });
+        if (!picture) return;
+
+        const imageBlob = new Blob([picture.data], {
+          type: picture.format || "image/jpeg",
+        });
+
+        objectUrl = URL.createObjectURL(imageBlob);
+        setCover(objectUrl);
+      } catch (error) {
+        console.warn("Ses kapağı okunamadı:", error);
+      }
     }
 
     loadCover();
@@ -880,31 +879,30 @@ function AudioModal({ file, onClose, onDownload }) {
         if (downloadError) throw downloadError;
         if (!active) return;
 
-        jsmediatags.read(data, {
-          onSuccess: (result) => {
-            if (!active) return;
+        try {
+          const metadata = await parseBlob(data);
 
-            const tags = result.tags || {};
+          if (!active) return;
 
-            if (tags.title) setTitle(tags.title);
-            if (tags.artist) setArtist(tags.artist);
-            if (tags.album) setAlbum(tags.album);
+          const tags = metadata.common || {};
 
-            if (tags.picture) {
-              const picture = tags.picture;
-              const imageBlob = new Blob(
-                [new Uint8Array(picture.data)],
-                { type: picture.format || "image/jpeg" }
-              );
+          if (tags.title) setTitle(tags.title);
+          if (tags.artist) setArtist(tags.artist);
+          if (tags.album) setAlbum(tags.album);
 
-              coverObjectUrl = URL.createObjectURL(imageBlob);
-              setCover(coverObjectUrl);
-            }
-          },
-          onError: (tagError) => {
-            console.warn("Ses bilgileri okunamadı:", tagError);
-          },
-        });
+          const picture = tags.picture?.[0];
+
+          if (picture) {
+            const imageBlob = new Blob([picture.data], {
+              type: picture.format || "image/jpeg",
+            });
+
+            coverObjectUrl = URL.createObjectURL(imageBlob);
+            setCover(coverObjectUrl);
+          }
+        } catch (tagError) {
+          console.warn("Ses bilgileri okunamadı:", tagError);
+        }
       } catch (err) {
         if (active) {
           setError(err.message || "Ses dosyası yüklenemedi.");
